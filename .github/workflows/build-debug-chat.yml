@@ -37,61 +37,36 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, copy, glob, os
+          import json, copy, os, glob
           pkg = "com.minigal.extonoacatroid"
-
-          def has_pkg(clients):
-              return any(
-                  c.get("client_info", {}).get("android_client_info", {}).get("package_name") == pkg
-                  for c in clients
-              )
-
-          def load(path):
-              with open(path, encoding="utf-8-sig") as f:
-                  return json.load(f)
-
-          def save(path, data):
-              os.makedirs(os.path.dirname(path), exist_ok=True)
-              with open(path, "w", encoding="utf-8") as f:
-                  json.dump(data, f, indent=2, ensure_ascii=False)
-
-          def patch(data):
-              clients = data.get("client", [])
-              if not clients:
-                  return False
-              if not has_pkg(clients):
-                  new = copy.deepcopy(clients[0])
-                  new["client_info"]["android_client_info"]["package_name"] = pkg
-                  clients.append(new)
-              return True
-
-          files = [
-              p for p in glob.glob("catroid/**/google-services*.json", recursive=True)
-              if "/build/" not in p
+          cands = [
+              "catroid/google-services.json",
+              "catroid/src/danvex/google-services.json",
+              "catroid/google-services-template.json",
           ]
-          print("found:", files)
-
-          base = None
-          for p in files:
-              try:
-                  data = load(p)
-              except Exception as e:
-                  print("skip", p, e)
-                  continue
-              if patch(data):
-                  save(p, data)
-                  print("patched", p)
-                  if base is None:
-                      base = data
-
-          if base is None:
-              raise SystemExit("no usable google-services.json found")
-
-          for flavor in ("debugChat", "chat"):
-              target = f"catroid/src/{flavor}/google-services.json"
-              if not os.path.exists(target):
-                  save(target, base)
-                  print("created", target)
+          src = next((p for p in cands if os.path.exists(p)), None)
+          if not src:
+              raise SystemExit("google-services.json not found")
+          data = json.load(open(src, encoding="utf-8-sig"))
+          clients = data["client"]
+          has = any(
+              c["client_info"]["android_client_info"]["package_name"] == pkg
+              for c in clients
+          )
+          if not has:
+              new = copy.deepcopy(clients[0])
+              new["client_info"]["android_client_info"]["package_name"] = pkg
+              clients.append(new)
+          targets = set(glob.glob("catroid/**/google-services.json", recursive=True))
+          targets |= {
+              "catroid/google-services.json",
+              "catroid/src/debugChat/google-services.json",
+          }
+          for t in targets:
+              os.makedirs(os.path.dirname(t), exist_ok=True)
+              with open(t, "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=2, ensure_ascii=False)
+          print("used", src, "| written to:", sorted(targets), "| already present:", has)
           PY
 
       - name: Set up Java 17
@@ -127,8 +102,9 @@ jobs:
           heap_mib=$((total_mib - 3072))
           (( heap_mib > 12288 )) && heap_mib=12288
           (( heap_mib < 4096 )) && heap_mib=4096
-          sed -i "s|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx${heap_mib}m -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8|" gradle.properties
-          grep -q '^org.gradle.jvmargs=' gradle.properties || echo "org.gradle.jvmargs=-Xmx${heap_mib}m -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8" >> gradle.properties
+          echo >> gradle.properties
+          sed -i '/^org.gradle.jvmargs=/d' gradle.properties
+          echo "org.gradle.jvmargs=-Xmx${heap_mib}m -XX:MaxMetaspaceSize=2048m -XX:+UseParallelGC -Dfile.encoding=UTF-8" >> gradle.properties
           echo "GRADLE_OPTS=-Dorg.gradle.workers.max=4 -Dorg.gradle.parallel=true -Dorg.gradle.caching=true" >> "$GITHUB_ENV"
 
       - name: Set up Gradle and cache
@@ -138,10 +114,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash ./gradlew :catroid:assembleDebugChatStoreRelease --no-daemon --console=plain --stacktrace -x lint
+          bash ./gradlew :catroid:assembleDebugChatStoreRelease --no-daemon --console=plain --stacktrace 2>&1 | tee build.log
           mkdir -p artifacts
           apk=$(find catroid/build/outputs/apk/debugChat -type f -name '*.apk' -print -quit)
           cp "$apk" artifacts/extonoacatroid.apk
+
+      - name: Show short error
+        if: failure()
+        shell: bash
+        run: |
+          grep -n -A12 "What went wrong" build.log | head -80 || true
+          grep -n "Caused by" build.log | head -20 || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
