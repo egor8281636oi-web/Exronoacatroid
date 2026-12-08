@@ -33,6 +33,35 @@ jobs:
       - name: Apply Extonoa changes
         run: unzip -o extonoa-changes.dat
 
+      - name: Fix google-services.json package
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, copy, os
+          pkg = "com.minigal.extonoacatroid"
+          cands = [
+              "catroid/google-services.json",
+              "catroid/src/danvex/google-services.json",
+              "catroid/google-services-template.json",
+          ]
+          src = next((p for p in cands if os.path.exists(p)), None)
+          if not src:
+              raise SystemExit("google-services.json not found")
+          data = json.load(open(src, encoding="utf-8-sig"))
+          clients = data["client"]
+          has = any(
+              c["client_info"]["android_client_info"]["package_name"] == pkg
+              for c in clients
+          )
+          if not has:
+              new = copy.deepcopy(clients[0])
+              new["client_info"]["android_client_info"]["package_name"] = pkg
+              clients.append(new)
+          with open("catroid/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+          print("used", src, "| package already present:", has)
+          PY
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
@@ -66,8 +95,9 @@ jobs:
           heap_mib=$((total_mib - 3072))
           (( heap_mib > 12288 )) && heap_mib=12288
           (( heap_mib < 4096 )) && heap_mib=4096
-          sed -i "s|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx${heap_mib}m -XX:MaxMetaspaceSize=2048m -XX:+UseG1GC -XX:SoftRefLRUPolicyMSPerMB=0|" gradle.properties
-          echo "GRADLE_OPTS=-Dorg.gradle.workers.max=4 -Dorg.gradle.parallel=true -Dorg.gradle.caching=true -Dkotlin.compiler.execution.strategy=in-process" >> "$GITHUB_ENV"
+          sed -i "s|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx${heap_mib}m -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8|" gradle.properties
+          grep -q '^org.gradle.jvmargs=' gradle.properties || echo "org.gradle.jvmargs=-Xmx${heap_mib}m -XX:MaxMetaspaceSize=2048m -Dfile.encoding=UTF-8" >> gradle.properties
+          echo "GRADLE_OPTS=-Dorg.gradle.workers.max=4 -Dorg.gradle.parallel=true -Dorg.gradle.caching=true" >> "$GITHUB_ENV"
 
       - name: Set up Gradle and cache
         uses: gradle/actions/setup-gradle@v4
@@ -76,7 +106,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash ./gradlew :catroid:assembleDebugChatStoreRelease --no-daemon --console=plain --stacktrace -x lint -x test
+          bash ./gradlew :catroid:assembleDebugChatStoreRelease --no-daemon --console=plain --stacktrace -x lint
           mkdir -p artifacts
           apk=$(find catroid/build/outputs/apk/debugChat -type f -name '*.apk' -print -quit)
           cp "$apk" artifacts/extonoacatroid.apk
