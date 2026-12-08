@@ -33,6 +33,13 @@ jobs:
       - name: Apply Extonoa changes
         run: unzip -o extonoa-changes.dat
 
+      - name: Fix Kotlin regex escapes
+        shell: bash
+        run: |
+          f=catroid/src/main/java/org/catrobat/catroid/io/asynctask/ProjectLoader.kt
+          sed -i 's/\\x\([0-9A-Fa-f][0-9A-Fa-f]\)/\\\\x\1/g' "$f"
+          sed -n '99p' "$f"
+
       - name: Fix google-services.json package
         shell: bash
         run: |
@@ -123,8 +130,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -n -A12 "What went wrong" build.log | head -80 || true
-          grep -n "Caused by" build.log | head -20 || true
+          grep -n -E "^e: |What went wrong|Caused by" build.log | head -40 || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
