@@ -37,29 +37,61 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, copy, os
+          import json, copy, glob, os
           pkg = "com.minigal.extonoacatroid"
-          cands = [
-              "catroid/google-services.json",
-              "catroid/src/danvex/google-services.json",
-              "catroid/google-services-template.json",
+
+          def has_pkg(clients):
+              return any(
+                  c.get("client_info", {}).get("android_client_info", {}).get("package_name") == pkg
+                  for c in clients
+              )
+
+          def load(path):
+              with open(path, encoding="utf-8-sig") as f:
+                  return json.load(f)
+
+          def save(path, data):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              with open(path, "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=2, ensure_ascii=False)
+
+          def patch(data):
+              clients = data.get("client", [])
+              if not clients:
+                  return False
+              if not has_pkg(clients):
+                  new = copy.deepcopy(clients[0])
+                  new["client_info"]["android_client_info"]["package_name"] = pkg
+                  clients.append(new)
+              return True
+
+          files = [
+              p for p in glob.glob("catroid/**/google-services*.json", recursive=True)
+              if "/build/" not in p
           ]
-          src = next((p for p in cands if os.path.exists(p)), None)
-          if not src:
-              raise SystemExit("google-services.json not found")
-          data = json.load(open(src, encoding="utf-8-sig"))
-          clients = data["client"]
-          has = any(
-              c["client_info"]["android_client_info"]["package_name"] == pkg
-              for c in clients
-          )
-          if not has:
-              new = copy.deepcopy(clients[0])
-              new["client_info"]["android_client_info"]["package_name"] = pkg
-              clients.append(new)
-          with open("catroid/google-services.json", "w", encoding="utf-8") as f:
-              json.dump(data, f, indent=2, ensure_ascii=False)
-          print("used", src, "| package already present:", has)
+          print("found:", files)
+
+          base = None
+          for p in files:
+              try:
+                  data = load(p)
+              except Exception as e:
+                  print("skip", p, e)
+                  continue
+              if patch(data):
+                  save(p, data)
+                  print("patched", p)
+                  if base is None:
+                      base = data
+
+          if base is None:
+              raise SystemExit("no usable google-services.json found")
+
+          for flavor in ("debugChat", "chat"):
+              target = f"catroid/src/{flavor}/google-services.json"
+              if not os.path.exists(target):
+                  save(target, base)
+                  print("created", target)
           PY
 
       - name: Set up Java 17
