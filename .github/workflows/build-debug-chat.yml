@@ -40,6 +40,27 @@ jobs:
           sed -i 's/\\x\([0-9A-Fa-f][0-9A-Fa-f]\)/\\\\x\1/g' "$f"
           sed -n '99p' "$f"
 
+      - name: Add missing ThreeDManager method
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          p = "catroid/src/main/java/org/catrobat/catroid/raptor/ThreeDManager.java"
+          s = open(p, encoding="utf-8").read()
+          if "isGraphicsContextUsable" in s:
+              print("already has isGraphicsContextUsable")
+          else:
+              marker = "public class ThreeDManager implements Disposable {"
+              if marker not in s:
+                  raise SystemExit("ThreeDManager class line not found")
+              add = (marker + "\n"
+                     "    public static boolean isGraphicsContextUsable() {\n"
+                     "        return com.badlogic.gdx.Gdx.graphics != null && com.badlogic.gdx.Gdx.gl != null;\n"
+                     "    }\n")
+              s = s.replace(marker, add, 1)
+              open(p, "w", encoding="utf-8").write(s)
+              print("added isGraphicsContextUsable")
+          PY
+
       - name: Fix google-services.json package
         shell: bash
         run: |
@@ -130,7 +151,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -n -E "^e: |What went wrong|Caused by" build.log | head -40 || true
+          grep -n -E "^e: |error:|What went wrong|Caused by" build.log | head -40 || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
